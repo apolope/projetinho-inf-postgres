@@ -1,0 +1,105 @@
+; =============================================================
+;  pgbouncer.ini.template — Pool de Conexões
+;  Variáveis ${...} substituídas pelo entrypoint.sh
+;  Documentação: https://www.pgbouncer.org/config.html
+; =============================================================
+
+[databases]
+; Mapeamento: banco visível para clientes → banco real no PostgreSQL
+; Clientes conectam em pgbouncer:6432/api_db → postgres:5432/api_db
+;
+; IMPORTANTE: host=postgres refere-se ao service name no Docker Compose
+api_db      = host=postgres port=5432 dbname=${POSTGRES_API_DB}
+authentik   = host=postgres port=5432 dbname=${POSTGRES_AUTHENTIK_DB}
+glitchtip   = host=postgres port=5432 dbname=${POSTGRES_GLITCHTIP_DB}
+metabase    = host=postgres port=5432 dbname=${POSTGRES_METABASE_DB}
+
+; Banco de administração do próprio pgbouncer (stats, reload, etc.)
+pgbouncer   = host=127.0.0.1
+
+[pgbouncer]
+; ─── Modo de Pool ─────────────────────────────────────────────
+; transaction: conexão retorna ao pool após cada transação.
+; Essencial para Spring Boot + HikariCP (libera rápido).
+; LIMITAÇÃO: não suporta SET SESSION, cursores persistentes ou LISTEN/NOTIFY.
+pool_mode = transaction
+
+; ─── Limites de conexão ───────────────────────────────────────
+; Clientes externos (aplicações, Metabase, etc.)
+max_client_conn = 1000
+
+; Conexões reais ao Postgres por database
+; 25 por banco × 4 bancos = 100 conexões reais ao Postgres (bem dentro do max_connections=200)
+default_pool_size = 25
+
+; Mínimo de conexões mantidas abertas (aquece o pool)
+min_pool_size = 5
+
+; Conexões de reserva para evitar timeout sob pico de carga
+reserve_pool_size = 5
+reserve_pool_timeout = 3
+
+; Máximo de conexões ao Postgres por database (todas as pools somadas)
+max_db_connections = 80
+
+; Máximo de conexões por usuário no Postgres
+max_user_connections = 50
+
+; ─── Timeouts ────────────────────────────────────────────────
+; Tempo máximo que um cliente pode esperar por uma conexão do pool
+query_wait_timeout = 30
+
+; Mata conexões ociosas no pool após este tempo (libera recursos no Postgres)
+server_idle_timeout = 300
+
+; Vida máxima de uma conexão ao servidor (força reconexão e limpa state)
+server_lifetime = 3600
+
+; ─── Autenticação ────────────────────────────────────────────
+; scram-sha-256 é o método mais seguro suportado pelo pgbouncer
+auth_type = scram-sha-256
+
+; Arquivo com usuário+hash (gerado pelo script rotate_credentials.sh)
+auth_file = /etc/pgbouncer/userlist.txt
+
+; auth_query delega validação de senha ao Postgres (usuários não precisam estar no userlist.txt)
+; Requer que o pgbouncer_auth_user tenha permissão SELECT em pg_shadow
+auth_user = ${PGBOUNCER_STATS_USER}
+auth_query = SELECT usename, passwd FROM pg_shadow WHERE usename=$1
+
+; ─── Usuários de administração ───────────────────────────────
+admin_users = ${PGBOUNCER_ADMIN_USER}
+stats_users = ${PGBOUNCER_STATS_USER}
+
+; ─── Rede e TLS ──────────────────────────────────────────────
+listen_addr = 0.0.0.0
+listen_port = 6432
+
+; TLS para clientes (conexões da aplicação ao pgbouncer)
+; Opcional internamente no Docker, mas habilitamos para consistência
+; client_tls_sslmode = prefer
+; client_tls_cert_file = /etc/pgbouncer/client.crt
+; client_tls_key_file = /etc/pgbouncer/client.key
+
+; TLS para conexão pgbouncer → postgres
+server_tls_sslmode = require
+; O cert do Postgres é self-signed, então verificamos apenas a camada TLS
+server_tls_protocols = tlsv1.2
+
+; ─── Logging ─────────────────────────────────────────────────
+log_connections = 1
+log_disconnections = 1
+log_pooler_errors = 1
+
+; Loga queries que demoram mais de 1s (complementa o log do Postgres)
+; query_log_threshold = 1000
+
+; ─── Métricas ────────────────────────────────────────────────
+; pgbouncer expõe stats via banco 'pgbouncer' (SHOW STATS, SHOW POOLS, etc.)
+; O postgres_exporter pode coletar essas stats se configurado
+stats_period = 60
+
+; ─── PID ─────────────────────────────────────────────────────
+pidfile = /var/run/pgbouncer/pgbouncer.pid
+
+logfile = /var/log/pgbouncer/pgbouncer.log

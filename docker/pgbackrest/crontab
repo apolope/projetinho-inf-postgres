@@ -1,0 +1,40 @@
+# =============================================================
+#  Crontab — Agendamento de Backups pgBackRest
+#
+#  Estratégia (todas as janelas em horário de São Paulo):
+#    Full        : domingo 02:00      (semanal)
+#    Differential: seg-sáb 02:00     (diário, exceto domingo)
+#    Incremental : 08:00, 14:00, 20:00 (3x ao dia além do diff)
+#
+#  Retenção:
+#    12 fulls  → ~3 meses
+#    4 diffs   → ~1 mês
+#    7 incrs   → ~7 dias de WAL/incr
+#
+#  Verificação de integridade: quartas 03:00 (page-level checksum)
+#  Purge de backups expirados: diário 04:00
+# =============================================================
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Carrega variáveis de ambiente injetadas pelo entrypoint
+BASH_ENV=/etc/environment
+
+# ─── Full backup (domingo 02:00 BRT = 05:00 UTC) ─────────────
+0 5 * * 0 root . /etc/environment; pgbackrest --stanza="${PGBACKREST_STANZA}" --config=/etc/pgbackrest/pgbackrest.conf --type=full backup >> /var/log/pgbackrest/cron.log 2>&1
+
+# ─── Differential (seg-sáb 02:00 BRT) ───────────────────────
+0 5 * * 1-6 root . /etc/environment; pgbackrest --stanza="${PGBACKREST_STANZA}" --config=/etc/pgbackrest/pgbackrest.conf --type=diff backup >> /var/log/pgbackrest/cron.log 2>&1
+
+# ─── Incremental (08:00, 14:00, 20:00 BRT) ──────────────────
+0 11 * * * root . /etc/environment; pgbackrest --stanza="${PGBACKREST_STANZA}" --config=/etc/pgbackrest/pgbackrest.conf --type=incr backup >> /var/log/pgbackrest/cron.log 2>&1
+0 17 * * * root . /etc/environment; pgbackrest --stanza="${PGBACKREST_STANZA}" --config=/etc/pgbackrest/pgbackrest.conf --type=incr backup >> /var/log/pgbackrest/cron.log 2>&1
+0 23 * * * root . /etc/environment; pgbackrest --stanza="${PGBACKREST_STANZA}" --config=/etc/pgbackrest/pgbackrest.conf --type=incr backup >> /var/log/pgbackrest/cron.log 2>&1
+
+# ─── Verificação de integridade (quarta 03:00 BRT = 06:00 UTC) ─
+# --set=latest verifica o backup mais recente com page-level checksum
+0 6 * * 3 root . /etc/environment; pgbackrest --stanza="${PGBACKREST_STANZA}" --config=/etc/pgbackrest/pgbackrest.conf --set=latest verify >> /var/log/pgbackrest/verify.log 2>&1
+
+# ─── Expiração de backups (diário 04:00 BRT = 07:00 UTC) ─────
+0 7 * * * root . /etc/environment; pgbackrest --stanza="${PGBACKREST_STANZA}" --config=/etc/pgbackrest/pgbackrest.conf expire >> /var/log/pgbackrest/cron.log 2>&1

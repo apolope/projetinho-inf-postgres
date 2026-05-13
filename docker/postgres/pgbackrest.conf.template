@@ -1,0 +1,77 @@
+# =============================================================
+#  pgbackrest.conf.template
+#  As variáveis ${...} são substituídas pelo entrypoint.sh via envsubst.
+#  O arquivo final /etc/pgbackrest/pgbackrest.conf NÃO é commitado.
+# =============================================================
+
+[global]
+
+# ─── Repo 1: Cloudflare R2 (primário, quente) ────────────────
+repo1-type=${PGBACKREST_REPO1_TYPE}
+repo1-path=/backups
+repo1-s3-bucket=${PGBACKREST_REPO1_S3_BUCKET}
+repo1-s3-endpoint=${PGBACKREST_REPO1_S3_ENDPOINT}
+repo1-s3-key=${PGBACKREST_REPO1_S3_KEY}
+repo1-s3-key-secret=${PGBACKREST_REPO1_S3_KEY_SECRET}
+repo1-s3-region=${PGBACKREST_REPO1_S3_REGION}
+repo1-s3-uri-style=${PGBACKREST_REPO1_S3_URI_STYLE}
+
+# Criptografia AES-256-CBC: todos os arquivos no bucket são opacos sem a chave
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass=${PGBACKREST_CIPHER_PASS}
+
+# Retenção:
+#  - 12 fulls = ~3 meses (1 full/semana)
+#  - 4 diffs  = 1 mês
+#  - 7 incrs  = 7 dias de incrementais
+repo1-retention-full=12
+repo1-retention-diff=4
+repo1-retention-incr=7
+repo1-retention-full-type=count
+
+# Compressão zstd nível 6: boa relação velocidade/tamanho para dados Postgres
+repo1-compress-type=zst
+repo1-compress-level=6
+
+# Bundle agrupa arquivos pequenos em um único objeto S3 (reduz custo de requisições)
+repo1-bundle=y
+# Block-level incremental: só envia páginas modificadas (economiza muito em large tables)
+repo1-block=y
+
+# ─── Repo 2: Backblaze B2 (secundário, cold) ─────────────────
+repo2-type=${PGBACKREST_REPO2_TYPE}
+repo2-path=/backups
+repo2-s3-bucket=${PGBACKREST_REPO2_S3_BUCKET}
+repo2-s3-endpoint=${PGBACKREST_REPO2_S3_ENDPOINT}
+repo2-s3-key=${PGBACKREST_REPO2_S3_KEY}
+repo2-s3-key-secret=${PGBACKREST_REPO2_S3_KEY_SECRET}
+repo2-s3-region=${PGBACKREST_REPO2_S3_REGION}
+repo2-s3-uri-style=${PGBACKREST_REPO2_S3_URI_STYLE}
+repo2-cipher-type=aes-256-cbc
+repo2-cipher-pass=${PGBACKREST_CIPHER_PASS}
+repo2-retention-full=12
+repo2-compress-type=zst
+repo2-compress-level=6
+
+# ─── Opções globais de processo ──────────────────────────────
+# Threads para backup/restore paralelo (<=metade dos vCPUs para não impactar queries)
+process-max=4
+
+# Log
+log-level-console=info
+log-level-file=detail
+log-path=/var/log/pgbackrest
+
+# Spool para WAL archiving assíncrono (reduz latência de commit)
+spool-path=/var/spool/pgbackrest
+
+# Checksum em nível de página: detecta corrupção silenciosa
+page-header-version-check=y
+
+# ─── Configuração do cluster Postgres ────────────────────────
+[${PGBACKREST_STANZA}]
+pg1-path=/var/lib/postgresql/data
+pg1-port=5432
+pg1-user=postgres
+# Socket local para evitar TLS overhead no backup (tráfego interno ao container)
+pg1-socket-path=/var/run/postgresql

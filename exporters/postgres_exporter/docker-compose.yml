@@ -1,0 +1,54 @@
+# =============================================================
+#  Docker Compose — postgres_exporter (Prometheus)
+#  Expõe métricas do PostgreSQL no formato Prometheus
+# =============================================================
+version: "3.8"
+
+services:
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: postgres-exporter
+    restart: unless-stopped
+
+    environment:
+      # Conecta via PgBouncer não é recomendado para o exporter
+      # pois usa queries de longa duração. Conecta direto no Postgres
+      # com um usuário read-only dedicado.
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_EXPORTER_USER}:${POSTGRES_EXPORTER_PASSWORD}@postgres:5432/postgres?sslmode=require"
+
+      # Arquivo com queries customizadas (PostGIS, slow queries, etc.)
+      PG_EXPORTER_EXTEND_QUERY_PATH: /etc/postgres_exporter/queries.yaml
+
+      # Habilita métricas padrão + customizadas
+      PG_EXPORTER_AUTO_DISCOVER_DATABASES: "true"
+
+    volumes:
+      - ./queries.yaml:/etc/postgres_exporter/queries.yaml:ro
+
+    ports:
+      # Expõe apenas para a rede interna (Prometheus coleta internamente)
+      - "127.0.0.1:9187:9187"
+
+    networks:
+      - postgres-net
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9187/metrics"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+networks:
+  postgres-net:
+    external: true
+    name: ${POSTGRES_NETWORK:-postgres-net}

@@ -1,0 +1,95 @@
+name: Lint
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  shellcheck:
+    name: ShellCheck (scripts .sh)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instala ShellCheck
+        run: sudo apt-get install -y shellcheck
+
+      - name: Valida scripts shell
+        run: |
+          find scripts/ init/ docker/ -name "*.sh" -print0 \
+            | xargs -0 shellcheck --severity=warning --shell=bash
+
+  hadolint:
+    name: Hadolint (Dockerfiles)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hadolint/hadolint-action@v3.1.0
+        with:
+          recursive: true
+          # Ignoramos regras que conflitam com nossas escolhas arquiteturais:
+          # DL3018: pin de versão apk (aceitamos latest em alpine)
+          # DL3008: pin de versão apt (ubuntu:22.04 tem versões fixas)
+          ignore: DL3018,DL3008
+
+  yamllint:
+    name: YAML Lint
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instala yamllint
+        run: pip install yamllint
+
+      - name: Valida arquivos YAML
+        run: |
+          yamllint \
+            --config-data '{extends: default, rules: {line-length: {max: 120}, truthy: disable}}' \
+            monitoring/prometheus_rules.yaml \
+            exporters/postgres_exporter/queries.yaml \
+            $(find .github/workflows -name "*.yml")
+
+  sql-syntax:
+    name: SQL Syntax Check
+    runs-on: ubuntu-22.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verifica sintaxe dos arquivos SQL (dry-run via psql)
+        env:
+          PGPASSWORD: ci_password
+        run: |
+          for sql_file in init/*.sql; do
+            echo "Verificando: ${sql_file}"
+            # --single-transaction + dry run via sintaxe
+            psql -h localhost -U postgres -d postgres \
+              -c "BEGIN;" \
+              -f "${sql_file}" \
+              -c "ROLLBACK;" \
+              || { echo "ERRO em ${sql_file}"; exit 1; }
+          done
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # necessário para escanear histórico completo
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

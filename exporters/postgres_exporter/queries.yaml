@@ -1,0 +1,216 @@
+# =============================================================
+#  queries.yaml — Queries customizadas para postgres_exporter
+#  Métricas específicas: PostGIS, slow queries, backup age, locks
+# =============================================================
+
+# ─── Tamanho de cada database ─────────────────────────────────
+pg_database_size:
+  query: |
+    SELECT datname AS database,
+           pg_database_size(datname) AS size_bytes
+    FROM pg_database
+    WHERE datistemplate = false
+  metrics:
+    - database:
+        usage: "LABEL"
+        description: "Nome do banco de dados"
+    - size_bytes:
+        usage: "GAUGE"
+        description: "Tamanho do banco em bytes"
+
+# ─── Contagem de geometrias PostGIS por tipo ──────────────────
+# Útil para monitorar crescimento do catálogo de monumentos
+pg_postgis_geometry_count:
+  query: |
+    SELECT
+      current_database() AS database,
+      f_table_schema    AS schema_name,
+      f_table_name      AS table_name,
+      type              AS geometry_type,
+      (SELECT COUNT(*)
+       FROM information_schema.tables t
+       WHERE t.table_schema = f.f_table_schema
+         AND t.table_name   = f.f_table_name) AS approx_rows
+    FROM geometry_columns f
+  metrics:
+    - database:
+        usage: "LABEL"
+        description: "Banco de dados"
+    - schema_name:
+        usage: "LABEL"
+        description: "Schema"
+    - table_name:
+        usage: "LABEL"
+        description: "Tabela"
+    - geometry_type:
+        usage: "LABEL"
+        description: "Tipo de geometria (POINT, POLYGON, etc)"
+    - approx_rows:
+        usage: "GAUGE"
+        description: "Número aproximado de registros"
+
+# ─── Top 10 queries mais lentas (pg_stat_statements) ─────────
+pg_slow_queries:
+  query: |
+    SELECT
+      LEFT(query, 100)                        AS query_snippet,
+      calls,
+      ROUND(total_exec_time::numeric, 2)      AS total_exec_time_ms,
+      ROUND(mean_exec_time::numeric, 2)       AS mean_exec_time_ms,
+      ROUND(stddev_exec_time::numeric, 2)     AS stddev_exec_time_ms,
+      rows
+    FROM pg_stat_statements
+    ORDER BY mean_exec_time DESC
+    LIMIT 10
+  metrics:
+    - query_snippet:
+        usage: "LABEL"
+        description: "Primeiros 100 chars da query"
+    - calls:
+        usage: "COUNTER"
+        description: "Número de execuções"
+    - total_exec_time_ms:
+        usage: "GAUGE"
+        description: "Tempo total de execução em ms"
+    - mean_exec_time_ms:
+        usage: "GAUGE"
+        description: "Tempo médio de execução em ms"
+    - stddev_exec_time_ms:
+        usage: "GAUGE"
+        description: "Desvio padrão do tempo de execução"
+    - rows:
+        usage: "COUNTER"
+        description: "Total de linhas retornadas/afetadas"
+
+# ─── Conexões ativas por estado ───────────────────────────────
+pg_connections_state:
+  query: |
+    SELECT
+      state,
+      COUNT(*) AS count
+    FROM pg_stat_activity
+    WHERE pid <> pg_backend_pid()
+    GROUP BY state
+  metrics:
+    - state:
+        usage: "LABEL"
+        description: "Estado da conexão (active, idle, idle in transaction, etc)"
+    - count:
+        usage: "GAUGE"
+        description: "Número de conexões neste estado"
+
+# ─── Conexões idle in transaction (ameaça de locks) ──────────
+pg_idle_in_transaction:
+  query: |
+    SELECT COUNT(*) AS count,
+           MAX(EXTRACT(EPOCH FROM (NOW() - state_change))) AS max_duration_seconds
+    FROM pg_stat_activity
+    WHERE state = 'idle in transaction'
+      AND pid <> pg_backend_pid()
+  metrics:
+    - count:
+        usage: "GAUGE"
+        description: "Número de conexões idle in transaction"
+    - max_duration_seconds:
+        usage: "GAUGE"
+        description: "Duração máxima de conexão idle in transaction em segundos"
+
+# ─── Locks esperando ──────────────────────────────────────────
+pg_locks_waiting:
+  query: |
+    SELECT
+      locktype,
+      mode,
+      COUNT(*) AS count
+    FROM pg_locks
+    WHERE NOT granted
+    GROUP BY locktype, mode
+  metrics:
+    - locktype:
+        usage: "LABEL"
+        description: "Tipo de lock"
+    - mode:
+        usage: "LABEL"
+        description: "Modo do lock"
+    - count:
+        usage: "GAUGE"
+        description: "Número de locks esperando"
+
+# ─── Cache hit ratio por database ────────────────────────────
+pg_cache_hit_ratio:
+  query: |
+    SELECT
+      datname AS database,
+      CASE WHEN (blks_hit + blks_read) = 0 THEN 1.0
+           ELSE blks_hit::float / (blks_hit + blks_read)
+      END AS ratio
+    FROM pg_stat_database
+    WHERE datistemplate = false
+  metrics:
+    - database:
+        usage: "LABEL"
+        description: "Nome do banco"
+    - ratio:
+        usage: "GAUGE"
+        description: "Cache hit ratio (0-1, alvo > 0.99)"
+
+# ─── Idade do último backup (via tabela de metadados) ─────────
+# O script verify_backups.sh atualiza esta tabela após cada backup
+pg_backup_age:
+  query: |
+    SELECT
+      stanza,
+      backup_type,
+      EXTRACT(EPOCH FROM (NOW() - last_backup_at)) AS age_seconds,
+      last_backup_size_bytes
+    FROM monitoring.backup_status
+  metrics:
+    - stanza:
+        usage: "LABEL"
+        description: "Nome da stanza pgBackRest"
+    - backup_type:
+        usage: "LABEL"
+        description: "Tipo: full, diff, incr"
+    - age_seconds:
+        usage: "GAUGE"
+        description: "Segundos desde o último backup deste tipo"
+    - last_backup_size_bytes:
+        usage: "GAUGE"
+        description: "Tamanho do último backup em bytes"
+
+# ─── Bloat estimado por tabela ───────────────────────────────
+pg_table_bloat:
+  query: |
+    SELECT
+      current_database() AS database,
+      schemaname          AS schema_name,
+      tablename           AS table_name,
+      pg_total_relation_size(schemaname||'.'||tablename) AS total_bytes,
+      n_dead_tup,
+      n_live_tup,
+      CASE WHEN n_live_tup = 0 THEN 0
+           ELSE ROUND(100.0 * n_dead_tup / n_live_tup, 2)
+      END AS dead_ratio_pct
+    FROM pg_stat_user_tables
+    WHERE n_live_tup > 1000
+    ORDER BY n_dead_tup DESC
+    LIMIT 20
+  metrics:
+    - database:
+        usage: "LABEL"
+    - schema_name:
+        usage: "LABEL"
+    - table_name:
+        usage: "LABEL"
+    - total_bytes:
+        usage: "GAUGE"
+        description: "Tamanho total da tabela incluindo índices em bytes"
+    - n_dead_tup:
+        usage: "GAUGE"
+        description: "Número de tuplas mortas (bloat)"
+    - n_live_tup:
+        usage: "GAUGE"
+        description: "Número de tuplas vivas"
+    - dead_ratio_pct:
+        usage: "GAUGE"
+        description: "Percentual de tuplas mortas (> 10% indica necessidade de VACUUM)"

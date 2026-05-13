@@ -1,0 +1,37 @@
+# ─── Segredos — NUNCA commitar ────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+userlist.txt           # gerado a partir do template
+pgbackrest.conf        # gerado a partir do template (contém chaves S3)
+
+# ─── Docker ───────────────────────────────────────────────────
+docker/postgres/certs/ # certificados TLS gerados localmente
+
+# ─── Runtime ──────────────────────────────────────────────────
+*.retry
+*.log
+*.pid
+*.sock
+
+# ─── Editores / OS ────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.claude/
+*.swp
+*.swo
+*~
+
+# ─── Python (ferramentas de lint) ─────────────────────────────
+__pycache__/
+.venv/
+venv/
+*.py[cod]
+
+# ─── Node (hadolint via npx, etc.) ───────────────────────────
+node_modules/

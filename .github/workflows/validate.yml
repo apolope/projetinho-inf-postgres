@@ -1,0 +1,109 @@
+name: Validate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  docker-compose-validate:
+    name: Docker Compose Config Validate
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cria .env de CI a partir do .env.example
+        run: |
+          # Substitui todos os valores por placeholders seguros para CI
+          sed 's/=.*/=ci_placeholder_value/' .env.example > .env
+          # Cria rede docker necessária para o compose
+          docker network create postgres-net || true
+
+      - name: Valida docker/postgres/docker-compose.yml
+        run: |
+          docker compose \
+            --env-file .env \
+            -f docker/postgres/docker-compose.yml \
+            config --quiet
+
+      - name: Valida docker/pgbouncer/docker-compose.yml
+        run: |
+          # userlist.txt deve existir (mesmo que vazio) para o config validar
+          touch docker/pgbouncer/userlist.txt
+          docker compose \
+            --env-file .env \
+            -f docker/pgbouncer/docker-compose.yml \
+            config --quiet
+
+      - name: Valida docker/pgbackrest/docker-compose.yml
+        run: |
+          docker compose \
+            --env-file .env \
+            -f docker/pgbackrest/docker-compose.yml \
+            config --quiet
+
+      - name: Valida exporters/postgres_exporter/docker-compose.yml
+        run: |
+          docker compose \
+            --env-file .env \
+            -f exporters/postgres_exporter/docker-compose.yml \
+            config --quiet
+
+  pgbouncer-ini-validate:
+    name: Valida pgbouncer.ini.template
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instala envsubst e pgbouncer
+        run: sudo apt-get install -y gettext pgbouncer
+
+      - name: Substitui variáveis e valida sintaxe
+        run: |
+          export POSTGRES_API_DB=api_db
+          export POSTGRES_AUTHENTIK_DB=authentik_db
+          export POSTGRES_GLITCHTIP_DB=glitchtip_db
+          export POSTGRES_METABASE_DB=metabase_db
+          export PGBOUNCER_ADMIN_USER=pgbouncer_admin
+          export PGBOUNCER_STATS_USER=pgbouncer_stats
+
+          envsubst < docker/pgbouncer/pgbouncer.ini.template > /tmp/pgbouncer.ini
+          # pgbouncer --check valida a sintaxe sem iniciar o serviço
+          pgbouncer --check /tmp/pgbouncer.ini && echo "pgbouncer.ini válido."
+
+  prometheus-rules-validate:
+    name: Valida Prometheus Rules
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instala promtool
+        run: |
+          PROM_VERSION="2.51.0"
+          curl -sL "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz" \
+            | tar -xz --strip-components=1 -C /usr/local/bin prometheus-*/promtool
+
+      - name: Valida regras de alerta
+        run: |
+          promtool check rules monitoring/prometheus_rules.yaml
+          echo "Prometheus rules válidas."
+
+  grafana-dashboard-validate:
+    name: Valida Grafana Dashboard JSON
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Valida JSON do dashboard
+        run: |
+          python3 -c "
+          import json, sys
+          with open('monitoring/grafana_dashboard.json') as f:
+              data = json.load(f)
+          # Verifica campos obrigatórios
+          assert 'panels' in data, 'Campo panels ausente'
+          assert 'title' in data, 'Campo title ausente'
+          assert len(data['panels']) > 0, 'Dashboard sem painéis'
+          print(f'Dashboard válido: {data[\"title\"]} ({len(data[\"panels\"])} painéis)')
+          "

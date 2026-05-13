@@ -1,0 +1,235 @@
+# =============================================================
+#  prometheus_rules.yaml — Alertas para a camada Postgres
+#  Inclua este arquivo na sua configuração do Prometheus:
+#
+#    rule_files:
+#      - /etc/prometheus/rules/postgres_rules.yaml
+# =============================================================
+
+groups:
+
+  # ─── Disponibilidade ────────────────────────────────────────
+  - name: postgres.availability
+    rules:
+
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: "PostgreSQL está fora do ar"
+          description: |
+            O PostgreSQL não está respondendo há mais de 1 minuto.
+            Verifique o container: docker logs postgres --tail 50
+
+      - alert: PgBouncerDown
+        # Usa a ausência de métricas do pgbouncer como proxy
+        expr: absent(pgbouncer_stats_total_query_count)
+        for: 2m
+        labels:
+          severity: critical
+          service: pgbouncer
+        annotations:
+          summary: "PgBouncer não está expondo métricas"
+          description: "Verifique o container pgbouncer e o postgres_exporter."
+
+  # ─── Recursos ────────────────────────────────────────────────
+  - name: postgres.resources
+    rules:
+
+      - alert: PostgresDiskUsageHigh
+        expr: |
+          (
+            sum by (instance) (pg_database_size_bytes)
+            /
+            node_filesystem_size_bytes{mountpoint="/var/lib/postgresql"}
+          ) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Disco do PostgreSQL acima de 80%"
+          description: |
+            O disco do PostgreSQL está {{ $value | printf "%.1f" }}% cheio.
+            Ação: expandir volume ou arquivar dados antigos.
+
+      - alert: PostgresDiskCritical
+        expr: |
+          (
+            sum by (instance) (pg_database_size_bytes)
+            /
+            node_filesystem_size_bytes{mountpoint="/var/lib/postgresql"}
+          ) * 100 > 92
+        for: 2m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: "CRÍTICO: Disco do PostgreSQL acima de 92%"
+          description: |
+            Ação imediata necessária! Disco em {{ $value | printf "%.1f" }}%.
+            Ver RUNBOOK.md → seção 'Disco cheio'.
+
+      - alert: PostgresHighConnections
+        expr: |
+          pg_stat_database_numbackends / pg_settings_max_connections * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Conexões PostgreSQL acima de 80% do máximo"
+          description: |
+            {{ $value | printf "%.1f" }}% das max_connections em uso.
+            Verificar se PgBouncer está funcionando corretamente.
+
+      - alert: PostgresCacheHitRatioLow
+        expr: pg_cache_hit_ratio < 0.95
+        for: 10m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Cache hit ratio do PostgreSQL abaixo de 95%"
+          description: |
+            Cache hit ratio: {{ $value | printf "%.3f" }}.
+            Considerar aumentar shared_buffers (atual: 8GB).
+
+  # ─── Backup ──────────────────────────────────────────────────
+  - name: postgres.backup
+    rules:
+
+      - alert: BackupTooOld
+        # Alerta se o último backup (qualquer tipo) tem mais de 26h
+        expr: |
+          max by (stanza) (pg_backup_age_seconds{backup_type="incr"}) > 93600
+        for: 5m
+        labels:
+          severity: warning
+          service: pgbackrest
+        annotations:
+          summary: "Backup do PostgreSQL desatualizado (> 26h)"
+          description: |
+            Último backup incremental: {{ $value | humanizeDuration }} atrás.
+            Verificar crontab do container pgbackrest:
+              docker logs pgbackrest --tail 100
+
+      - alert: FullBackupTooOld
+        # Full backup deve rodar semanalmente (máx 8 dias de folga)
+        expr: |
+          max by (stanza) (pg_backup_age_seconds{backup_type="full"}) > 691200
+        for: 30m
+        labels:
+          severity: critical
+          service: pgbackrest
+        annotations:
+          summary: "Último backup FULL tem mais de 8 dias"
+          description: |
+            O backup completo mais recente tem {{ $value | humanizeDuration }}.
+            Executar manualmente: bash scripts/backup_now.sh --type full
+
+      - alert: BackupVerificationFailed
+        expr: pg_backup_age_last_verify_ok == 0
+        for: 1h
+        labels:
+          severity: critical
+          service: pgbackrest
+        annotations:
+          summary: "Verificação de integridade do backup falhou"
+          description: |
+            O pgbackrest verify retornou falha.
+            Executar: bash scripts/verify_backups.sh --all
+
+  # ─── Performance ─────────────────────────────────────────────
+  - name: postgres.performance
+    rules:
+
+      - alert: SlowQueriesSpike
+        # Mais de 10 queries lentas (> 1s) em 5 minutos
+        expr: |
+          increase(
+            pg_stat_statements_calls{
+              query_snippet=~".*",
+              mean_exec_time_ms > 1000
+            }[5m]
+          ) > 10
+        for: 5m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Spike de queries lentas detectado"
+          description: |
+            Mais de 10 queries lentas (>1s) em 5 minutos.
+            Verificar pg_stat_statements: SELECT * FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 10;
+
+      - alert: DeadlocksDetected
+        expr: |
+          increase(pg_stat_database_deadlocks[5m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Deadlocks frequentes no PostgreSQL"
+          description: |
+            {{ $value }} deadlocks em 5 minutos no banco {{ $labels.datname }}.
+            Verificar: SELECT * FROM pg_stat_activity WHERE wait_event_type = 'Lock';
+
+      - alert: IdleInTransactionConnections
+        expr: pg_idle_in_transaction_count > 10
+        for: 5m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Muitas conexões idle in transaction"
+          description: |
+            {{ $value }} conexões idle in transaction (max duration: {{ pg_idle_in_transaction_max_duration_seconds }}s).
+            Verificar: SELECT pid, usename, state, query FROM pg_stat_activity WHERE state = 'idle in transaction';
+
+      - alert: LongRunningTransaction
+        expr: pg_idle_in_transaction_max_duration_seconds > 300
+        for: 1m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: "Transação aberta há mais de 5 minutos"
+          description: |
+            Transação idle in transaction há {{ $value }}s.
+            Isso pode estar bloqueando autovacuum e causando table bloat.
+            Encerrar com: SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction' AND state_change < NOW() - INTERVAL '5 minutes';
+
+      - alert: TableBloatHigh
+        expr: pg_table_bloat_dead_ratio_pct > 20
+        for: 30m
+        labels:
+          severity: warning
+          service: postgres
+        annotations:
+          summary: "Bloat alto na tabela {{ $labels.table_name }}"
+          description: |
+            Tabela {{ $labels.schema_name }}.{{ $labels.table_name }} tem {{ $value }}% de dead tuples.
+            Executar: VACUUM ANALYZE {{ $labels.schema_name }}.{{ $labels.table_name }};
+
+  # ─── PgBouncer pool ──────────────────────────────────────────
+  - name: pgbouncer.pool
+    rules:
+
+      - alert: PgBouncerPoolSaturation
+        # Usando métricas do pgbouncer via postgres_exporter (se configurado)
+        expr: |
+          pgbouncer_pools_cl_waiting > 50
+        for: 3m
+        labels:
+          severity: warning
+          service: pgbouncer
+        annotations:
+          summary: "Pool do PgBouncer saturado (> 50 clientes esperando)"
+          description: |
+            {{ $value }} clientes aguardando conexão no PgBouncer.
+            Aumentar default_pool_size no pgbouncer.ini ou investigar queries longas.

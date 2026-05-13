@@ -1,0 +1,131 @@
+# =============================================================
+#  Docker Compose — PostgreSQL 16 + PostGIS
+#  Compatível com Coolify (Compose v3.8, sem Swarm)
+#
+#  Uso (a partir da raiz do repositório):
+#    docker compose --env-file .env -f docker/postgres/docker-compose.yml up -d
+#
+#  A rede 'postgres-net' deve ser criada uma vez:
+#    docker network create postgres-net
+# =============================================================
+
+services:
+  postgres:
+    build:
+      # context aponta para a raiz do repositório para que o Dockerfile
+      # consiga acessar init/ e docker/postgres/ no mesmo build context
+      context: ../..
+      dockerfile: docker/postgres/Dockerfile
+    image: monumentos/postgres:16-postgis
+    container_name: postgres
+    restart: unless-stopped
+
+    environment:
+      # Credenciais do superusuário (usadas pelo entrypoint oficial)
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Banco padrão criado pelo entrypoint (usamos postgres como padrão)
+      POSTGRES_DB: postgres
+
+      # Variáveis passadas para os scripts de init (init/*.sh)
+      POSTGRES_API_DB: ${POSTGRES_API_DB}
+      POSTGRES_API_USER: ${POSTGRES_API_USER}
+      POSTGRES_API_PASSWORD: ${POSTGRES_API_PASSWORD}
+      POSTGRES_API_READONLY_USER: ${POSTGRES_API_READONLY_USER}
+      POSTGRES_API_READONLY_PASSWORD: ${POSTGRES_API_READONLY_PASSWORD}
+
+      POSTGRES_AUTHENTIK_DB: ${POSTGRES_AUTHENTIK_DB}
+      POSTGRES_AUTHENTIK_USER: ${POSTGRES_AUTHENTIK_USER}
+      POSTGRES_AUTHENTIK_PASSWORD: ${POSTGRES_AUTHENTIK_PASSWORD}
+
+      POSTGRES_GLITCHTIP_DB: ${POSTGRES_GLITCHTIP_DB}
+      POSTGRES_GLITCHTIP_USER: ${POSTGRES_GLITCHTIP_USER}
+      POSTGRES_GLITCHTIP_PASSWORD: ${POSTGRES_GLITCHTIP_PASSWORD}
+
+      POSTGRES_METABASE_DB: ${POSTGRES_METABASE_DB}
+      POSTGRES_METABASE_USER: ${POSTGRES_METABASE_USER}
+      POSTGRES_METABASE_PASSWORD: ${POSTGRES_METABASE_PASSWORD}
+
+      POSTGRES_EXPORTER_USER: ${POSTGRES_EXPORTER_USER}
+      POSTGRES_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD}
+
+      # PgBouncer — usadas pelo 10_roles.sh para criar o stats user
+      PGBOUNCER_STATS_USER: ${PGBOUNCER_STATS_USER}
+      PGBOUNCER_STATS_PASSWORD: ${PGBOUNCER_STATS_PASSWORD}
+      PGBOUNCER_ADMIN_USER: ${PGBOUNCER_ADMIN_USER}
+      PGBOUNCER_ADMIN_PASSWORD: ${PGBOUNCER_ADMIN_PASSWORD}
+
+      # pgBackRest (para geração do pgbackrest.conf no startup)
+      PGBACKREST_STANZA: ${PGBACKREST_STANZA}
+      PGBACKREST_CIPHER_PASS: ${PGBACKREST_CIPHER_PASS}
+      PGBACKREST_REPO1_TYPE: ${PGBACKREST_REPO1_TYPE}
+      PGBACKREST_REPO1_S3_BUCKET: ${PGBACKREST_REPO1_S3_BUCKET}
+      PGBACKREST_REPO1_S3_ENDPOINT: ${PGBACKREST_REPO1_S3_ENDPOINT}
+      PGBACKREST_REPO1_S3_KEY: ${PGBACKREST_REPO1_S3_KEY}
+      PGBACKREST_REPO1_S3_KEY_SECRET: ${PGBACKREST_REPO1_S3_KEY_SECRET}
+      PGBACKREST_REPO1_S3_REGION: ${PGBACKREST_REPO1_S3_REGION}
+      PGBACKREST_REPO1_S3_URI_STYLE: ${PGBACKREST_REPO1_S3_URI_STYLE}
+      PGBACKREST_REPO2_TYPE: ${PGBACKREST_REPO2_TYPE}
+      PGBACKREST_REPO2_S3_BUCKET: ${PGBACKREST_REPO2_S3_BUCKET}
+      PGBACKREST_REPO2_S3_ENDPOINT: ${PGBACKREST_REPO2_S3_ENDPOINT}
+      PGBACKREST_REPO2_S3_KEY: ${PGBACKREST_REPO2_S3_KEY}
+      PGBACKREST_REPO2_S3_KEY_SECRET: ${PGBACKREST_REPO2_S3_KEY_SECRET}
+      PGBACKREST_REPO2_S3_REGION: ${PGBACKREST_REPO2_S3_REGION}
+      PGBACKREST_REPO2_S3_URI_STYLE: ${PGBACKREST_REPO2_S3_URI_STYLE}
+
+      # TLS (deixe vazio para gerar self-signed)
+      TLS_CERT_FILE: ${TLS_CERT_FILE:-}
+      TLS_KEY_FILE: ${TLS_KEY_FILE:-}
+
+      # Dev local: desabilita WAL archiving (pgbackrest não tem S3 real)
+      # Em produção, remova esta variável do environment
+      POSTGRES_ARCHIVE_MODE: ${POSTGRES_ARCHIVE_MODE:-off}
+
+    volumes:
+      # Dados persistentes do Postgres
+      - pg-data:/var/lib/postgresql/data
+      # Socket Unix compartilhado com pgBackRest e PgBouncer
+      - pg-socket:/var/run/postgresql
+      # Spool de WAL archiving assíncrono
+      - pg-wal-spool:/var/spool/pgbackrest
+      # Logs
+      - pg-logs:/var/log/pgbackrest
+
+    # Em produção: porta 5432 não exposta (acesso via PgBouncer ou docker exec)
+    # Em dev local: descomente para conectar via psql/DBeaver/DataGrip
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+    networks:
+      - postgres-net
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
+        labels: "service=postgres"
+
+# ─── Volumes ─────────────────────────────────────────────────
+volumes:
+  pg-data:
+    name: pg-data
+  pg-socket:
+    name: pg-socket
+  pg-wal-spool:
+    name: pg-wal-spool
+  pg-logs:
+    name: pg-logs
+
+# ─── Rede compartilhada ───────────────────────────────────────
+networks:
+  postgres-net:
+    external: true
+    name: ${POSTGRES_NETWORK:-postgres-net}

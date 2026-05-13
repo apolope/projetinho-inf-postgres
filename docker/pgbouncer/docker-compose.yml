@@ -1,0 +1,70 @@
+# =============================================================
+#  Docker Compose — PgBouncer
+#  Connection pooler na frente do PostgreSQL
+#
+#  Uso:
+#    # Antes: gere o userlist.txt
+#    bash ../../scripts/rotate_credentials.sh --generate-userlist
+#
+#    docker compose --env-file ../../.env up -d
+# =============================================================
+version: "3.8"
+
+services:
+  pgbouncer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: monumentos/pgbouncer:1.23
+    container_name: pgbouncer
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_API_DB: ${POSTGRES_API_DB}
+      POSTGRES_AUTHENTIK_DB: ${POSTGRES_AUTHENTIK_DB}
+      POSTGRES_GLITCHTIP_DB: ${POSTGRES_GLITCHTIP_DB}
+      POSTGRES_METABASE_DB: ${POSTGRES_METABASE_DB}
+      PGBOUNCER_ADMIN_USER: ${PGBOUNCER_ADMIN_USER}
+      PGBOUNCER_STATS_USER: ${PGBOUNCER_STATS_USER}
+
+    volumes:
+      # userlist.txt deve ser gerado pelo script rotate_credentials.sh
+      # e montado como arquivo read-only
+      - ./userlist.txt:/etc/pgbouncer/userlist.txt:ro
+      - pgbouncer-logs:/var/log/pgbouncer
+
+    ports:
+      # PgBouncer é o único ponto de entrada exposto para as aplicações.
+      # Em produção, isso deve ser acessível apenas pela rede interna do Coolify.
+      - "${PGBOUNCER_PORT:-6432}:6432"
+
+    networks:
+      - postgres-net
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    healthcheck:
+      # Conecta ao banco pgbouncer e roda SHOW VERSION
+      test:
+        - "CMD-SHELL"
+        - "psql -h 127.0.0.1 -p 6432 -U ${PGBOUNCER_STATS_USER} pgbouncer -c 'SHOW VERSION' -t 2>/dev/null | grep -q PgBouncer"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+volumes:
+  pgbouncer-logs:
+    name: pgbouncer-logs
+
+networks:
+  postgres-net:
+    external: true
+    name: ${POSTGRES_NETWORK:-postgres-net}

@@ -1,0 +1,75 @@
+# =============================================================
+#  Docker Compose — pgBackRest Scheduler
+#
+#  Monta os mesmos volumes do postgres para acesso direto
+#  ao data directory (necessário para backup consistente)
+# =============================================================
+version: "3.8"
+
+services:
+  pgbackrest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: monumentos/pgbackrest:2.x
+    container_name: pgbackrest
+    restart: unless-stopped
+
+    environment:
+      PGBACKREST_STANZA: ${PGBACKREST_STANZA}
+      PGBACKREST_CIPHER_PASS: ${PGBACKREST_CIPHER_PASS}
+      PGBACKREST_REPO1_TYPE: ${PGBACKREST_REPO1_TYPE}
+      PGBACKREST_REPO1_S3_BUCKET: ${PGBACKREST_REPO1_S3_BUCKET}
+      PGBACKREST_REPO1_S3_ENDPOINT: ${PGBACKREST_REPO1_S3_ENDPOINT}
+      PGBACKREST_REPO1_S3_KEY: ${PGBACKREST_REPO1_S3_KEY}
+      PGBACKREST_REPO1_S3_KEY_SECRET: ${PGBACKREST_REPO1_S3_KEY_SECRET}
+      PGBACKREST_REPO1_S3_REGION: ${PGBACKREST_REPO1_S3_REGION}
+      PGBACKREST_REPO1_S3_URI_STYLE: ${PGBACKREST_REPO1_S3_URI_STYLE}
+      PGBACKREST_REPO2_TYPE: ${PGBACKREST_REPO2_TYPE}
+      PGBACKREST_REPO2_S3_BUCKET: ${PGBACKREST_REPO2_S3_BUCKET}
+      PGBACKREST_REPO2_S3_ENDPOINT: ${PGBACKREST_REPO2_S3_ENDPOINT}
+      PGBACKREST_REPO2_S3_KEY: ${PGBACKREST_REPO2_S3_KEY}
+      PGBACKREST_REPO2_S3_KEY_SECRET: ${PGBACKREST_REPO2_S3_KEY_SECRET}
+      PGBACKREST_REPO2_S3_REGION: ${PGBACKREST_REPO2_S3_REGION}
+      PGBACKREST_REPO2_S3_URI_STYLE: ${PGBACKREST_REPO2_S3_URI_STYLE}
+
+    volumes:
+      # Acesso read-only ao data directory do Postgres (para backup)
+      - pg-data:/var/lib/postgresql/data:ro
+      # Socket Unix compartilhado para conexão sem TLS overhead
+      - pg-socket:/var/run/postgresql
+      # Spool de WAL archiving assíncrono
+      - pg-wal-spool:/var/spool/pgbackrest
+      # Logs persistentes dos backups
+      - pgbackrest-logs:/var/log/pgbackrest
+
+    networks:
+      - postgres-net
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  pg-data:
+    external: true
+    name: pg-data
+  pg-socket:
+    external: true
+    name: pg-socket
+  pg-wal-spool:
+    external: true
+    name: pg-wal-spool
+  pgbackrest-logs:
+    name: pgbackrest-logs
+
+networks:
+  postgres-net:
+    external: true
+    name: ${POSTGRES_NETWORK:-postgres-net}

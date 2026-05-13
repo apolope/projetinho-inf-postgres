@@ -1,0 +1,24 @@
+# =============================================================
+#  userlist.txt.template — Formato do arquivo de credenciais PgBouncer
+#
+#  NÃO commite o userlist.txt real no Git.
+#  Use scripts/rotate_credentials.sh para gerar o arquivo.
+#
+#  Formato:
+#    "username" "SCRAM-SHA-256$<iterations>:<salt>$<storedKey>:<serverKey>"
+#
+#  Como gerar o hash de um usuário (rode no Postgres):
+#    SELECT usename, passwd FROM pg_shadow WHERE usename = 'api_owner';
+#
+#  O valor de passwd já está no formato SCRAM-SHA-256 se o pg_hba.conf
+#  usa scram-sha-256 e o usuário foi criado/alterado após ativar SCRAM.
+# =============================================================
+
+# Exemplo de linha (NÃO usar estes valores em produção):
+# "api_owner" "SCRAM-SHA-256$4096:sEXAMPLEsalt$storedKeyHere:serverKeyHere"
+# "authentik_owner" "SCRAM-SHA-256$4096:..."
+# "glitchtip_owner" "SCRAM-SHA-256$4096:..."
+# "metabase_owner" "SCRAM-SHA-256$4096:..."
+# "api_readonly" "SCRAM-SHA-256$4096:..."
+# "pgbouncer_stats" "SCRAM-SHA-256$4096:..."
+# "pgbouncer_admin" "SCRAM-SHA-256$4096:..."
