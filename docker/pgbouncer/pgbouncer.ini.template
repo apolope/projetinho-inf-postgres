@@ -14,9 +14,6 @@ authentik   = host=postgres port=5432 dbname=${POSTGRES_AUTHENTIK_DB}
 glitchtip   = host=postgres port=5432 dbname=${POSTGRES_GLITCHTIP_DB}
 metabase    = host=postgres port=5432 dbname=${POSTGRES_METABASE_DB}
 
-; Banco de administração do próprio pgbouncer (stats, reload, etc.)
-pgbouncer   = host=127.0.0.1
-
 [pgbouncer]
 ; ─── Modo de Pool ─────────────────────────────────────────────
 ; transaction: conexão retorna ao pool após cada transação.

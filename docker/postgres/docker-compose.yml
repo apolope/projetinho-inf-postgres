@@ -82,7 +82,7 @@ services:
       POSTGRES_ARCHIVE_MODE: ${POSTGRES_ARCHIVE_MODE:-off}
 
     volumes:
-      # Dados persistentes do Postgres
+      # Dados persistentes do Postgres — nome canônico que pgBackRest também usa
       - pg-data:/var/lib/postgresql/data
       # Socket Unix compartilhado com pgBackRest e PgBouncer
       - pg-socket:/var/run/postgresql
@@ -98,6 +98,7 @@ services:
 
     networks:
       - postgres-net
+      - coolify-network
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d postgres"]
@@ -116,11 +117,14 @@ services:
 # ─── Volumes ─────────────────────────────────────────────────
 volumes:
   pg-data:
-    name: pg-data
+    # Use the same volume as pgbackrest (postgres_pgdata) so stanza system-id matches
+    external: true
+    name: postgres_pgdata
   pg-socket:
     name: pg-socket
   pg-wal-spool:
-    name: pg-wal-spool
+    external: true
+    name: postgres_pg-wal-spool
   pg-logs:
     name: pg-logs
 
@@ -129,3 +133,6 @@ networks:
   postgres-net:
     external: true
     name: ${POSTGRES_NETWORK:-postgres-net}
+  coolify-network:
+    external: true
+    name: coolify-network

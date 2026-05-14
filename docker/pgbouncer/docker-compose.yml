@@ -41,15 +41,8 @@ services:
     networks:
       - postgres-net
 
-    depends_on:
-      postgres:
-        condition: service_healthy
-
     healthcheck:
-      # Conecta ao banco pgbouncer e roda SHOW VERSION
-      test:
-        - "CMD-SHELL"
-        - "psql -h 127.0.0.1 -p 6432 -U ${PGBOUNCER_STATS_USER} pgbouncer -c 'SHOW VERSION' -t 2>/dev/null | grep -q PgBouncer"
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 6432"]
       interval: 15s
       timeout: 5s
       retries: 3

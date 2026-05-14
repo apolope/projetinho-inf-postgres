@@ -11,6 +11,7 @@ RUN apk add --no-cache \
         pgbouncer \
         gettext \
         openssl \
+        netcat-openbsd \
     && rm -rf /var/cache/apk/*
 
 # Template da configuração — env vars substituídas no entrypoint
