@@ -89,6 +89,34 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<-EOSQL
         END IF;
     END \$\$;
 
+    -- ─── srv-midia (gerenciamento de mídia) ─────────────────────
+    DO \$\$ BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${POSTGRES_MEDIA_USER}') THEN
+            CREATE ROLE ${POSTGRES_MEDIA_USER}
+                LOGIN
+                PASSWORD '${POSTGRES_MEDIA_PASSWORD}'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE
+                CONNECTION LIMIT 20
+                IN ROLE app_base;
+        ELSE
+            ALTER ROLE ${POSTGRES_MEDIA_USER} PASSWORD '${POSTGRES_MEDIA_PASSWORD}';
+        END IF;
+    END \$\$;
+
+    -- ─── srv-usuario (perfis e avaliações) ──────────────────────
+    DO \$\$ BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${POSTGRES_USUARIO_USER}') THEN
+            CREATE ROLE ${POSTGRES_USUARIO_USER}
+                LOGIN
+                PASSWORD '${POSTGRES_USUARIO_PASSWORD}'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE
+                CONNECTION LIMIT 30
+                IN ROLE app_base;
+        ELSE
+            ALTER ROLE ${POSTGRES_USUARIO_USER} PASSWORD '${POSTGRES_USUARIO_PASSWORD}';
+        END IF;
+    END \$\$;
+
     -- ─── postgres_exporter (monitoramento) ───────────────────
     DO \$\$ BEGIN
         IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${POSTGRES_EXPORTER_USER}') THEN
@@ -137,6 +165,8 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<-EOSQL
     COMMENT ON ROLE ${POSTGRES_GLITCHTIP_USER} IS 'Owner do glitchtip_db — GlitchTip error tracking';
     COMMENT ON ROLE ${POSTGRES_METABASE_USER} IS 'Owner do metabase_db — Metabase BI';
     COMMENT ON ROLE ${POSTGRES_EXPORTER_USER} IS 'Monitoramento — postgres_exporter';
+    COMMENT ON ROLE ${POSTGRES_MEDIA_USER} IS 'Owner do media_db — srv-midia';
+    COMMENT ON ROLE ${POSTGRES_USUARIO_USER} IS 'Owner do usuario_db — srv-usuario';
 
 EOSQL
 

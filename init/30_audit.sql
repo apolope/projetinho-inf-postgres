@@ -238,11 +238,13 @@ DECLARE
     obj record;
 BEGIN
     FOR obj IN SELECT * FROM pg_event_trigger_ddl_commands() LOOP
+        -- pg_event_trigger_ddl_commands() returns NULL schema_name for some commands (e.g. GRANT)
+        CONTINUE WHEN obj.schema_name IS NULL AND obj.object_identity IS NULL;
         INSERT INTO audit.audit_log (
             schema_name, table_name, operation, new_data
         ) VALUES (
-            obj.schema_name,
-            obj.object_identity,
+            COALESCE(obj.schema_name, ''),
+            COALESCE(obj.object_identity, ''),
             'DDL',
             jsonb_build_object(
                 'command_tag', obj.command_tag,
@@ -265,7 +267,9 @@ COMMENT ON EVENT TRIGGER audit_ddl_trigger IS
      Fundamental para rastreabilidade em ambientes com múltiplos operadores.';
 
 -- ─── Permissões no schema audit ──────────────────────────────
--- A API não tem acesso direto ao audit; apenas postgres pode ler/escrever
 REVOKE ALL ON SCHEMA audit FROM PUBLIC;
 GRANT USAGE ON SCHEMA audit TO postgres;
 GRANT SELECT ON ALL TABLES IN SCHEMA audit TO postgres;
+-- api_owner precisa de USAGE + EXECUTE para criar triggers que referenciam audit.log_changes()
+GRANT USAGE ON SCHEMA audit TO api_owner;
+GRANT EXECUTE ON FUNCTION audit.log_changes() TO api_owner;
