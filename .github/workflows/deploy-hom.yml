@@ -1,0 +1,51 @@
+name: Deploy Homologação
+
+on:
+  push:
+    branches: [release]
+
+jobs:
+  deploy:
+    name: Deploy para hom
+    runs-on: [self-hosted, a3s-ubd24-ipsep-01]
+    environment: homologacao
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Carregar env file
+        run: cp /opt/projetinho/hom/envs/postgres.env .env
+
+      - name: Deploy PostgreSQL
+        run: |
+          docker compose \
+            --env-file .env \
+            -f docker/postgres/docker-compose.yml \
+            up -d --build --remove-orphans
+
+      - name: Gerar userlist PgBouncer
+        run: bash scripts/rotate_credentials.sh --generate-userlist
+
+      - name: Deploy PgBouncer
+        run: |
+          docker compose \
+            --env-file .env \
+            -f docker/pgbouncer/docker-compose.yml \
+            up -d --build --remove-orphans
+
+      - name: Health check PostgreSQL
+        run: |
+          for i in $(seq 1 18); do
+            status=$(docker inspect --format='{{.State.Health.Status}}' postgres 2>/dev/null)
+            [ "$status" = "healthy" ] && echo "postgres healthy" && exit 0
+            echo "Aguardando... status: ${status:-iniciando} (tentativa $i/18)"
+            sleep 10
+          done
+          echo "Timeout: postgres nao ficou healthy em 3 minutos"
+          docker logs --tail 50 postgres
+          exit 1
+
+      - name: Limpar imagens antigas
+        if: always()
+        run: docker image prune -f
